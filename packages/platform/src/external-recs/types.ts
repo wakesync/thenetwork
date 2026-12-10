@@ -128,25 +128,79 @@ const CHALLENGE_MARKERS =
   /\b(?:captcha|hcaptcha|recaptcha|cf-challenge|cloudflare\s+turnstile|please\s+enable\s+js|bot\s+detection|verify\s+you\s+are\s+human|unusual\s+traffic|access\s+denied)\b/i;
 
 const JSON_DOCUMENT_START = /^[\s\uFEFF]*[{[]/;
-const JSON_ERROR_KEYS = ["error", "errors"] as const;
-const JSON_MESSAGE_KEYS = ["message", "detail", "reason", "status"] as const;
+const LISTING_IDENTITY_KEYS = new Set([
+  "event_id",
+  "event_name",
+  "job_id",
+  "posting_id",
+  "listing_id",
+  "start_time",
+  "start_at",
+  "starts_at",
+  "published_at",
+  "hostedUrl",
+  "applyUrl",
+  "absolute_url",
+  "jobUrl",
+  "objectID",
+]);
+const LISTING_PROSE_KEYS = new Set([
+  "title",
+  "name",
+  "event_name",
+  "description",
+  "summary",
+  "snippet",
+  "text",
+  "body",
+  "comment_text",
+  "story_text",
+  "content",
+  "headline",
+  "subtitle",
+  "location",
+  "venue",
+  "address",
+  "categories",
+  "tags",
+]);
 
-function hasChallengeMarkerInJsonValue(value: unknown, depth = 0): boolean {
-  if (depth > 4 || value == null) return false;
-  if (typeof value === "string") return CHALLENGE_MARKERS.test(value.slice(0, 4096));
-  if (Array.isArray(value)) return value.some((item) => hasChallengeMarkerInJsonValue(item, depth + 1));
-  if (typeof value === "object") {
-    return Object.values(value as Record<string, unknown>).some((v) => hasChallengeMarkerInJsonValue(v, depth + 1));
+function isListingRowObject(obj: Record<string, unknown>): boolean {
+  if ("error" in obj || "errors" in obj) return false;
+  for (const [key, val] of Object.entries(obj)) {
+    if (LISTING_IDENTITY_KEYS.has(key) && (typeof val === "string" || typeof val === "number")) {
+      return true;
+    }
   }
   return false;
 }
 
-function isJsonErrorOrChallengeEnvelope(parsed: Record<string, unknown>): boolean {
-  for (const key of JSON_ERROR_KEYS) {
-    if (key in parsed && hasChallengeMarkerInJsonValue(parsed[key])) return true;
-  }
-  for (const key of JSON_MESSAGE_KEYS) {
-    if (typeof parsed[key] === "string" && CHALLENGE_MARKERS.test(parsed[key].slice(0, 4096))) return true;
+function isExemptProseValue(value: unknown): boolean {
+  if (typeof value === "string") return true;
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function jsonContainsChallengeOutsideListings(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (value == null) continue;
+    if (typeof value === "string") {
+      if (CHALLENGE_MARKERS.test(value.slice(0, 4096))) return true;
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) stack.push(item);
+      continue;
+    }
+    if (typeof value === "object") {
+      const obj = value as Record<string, unknown>;
+      const isListing = isListingRowObject(obj);
+      for (const [k, v] of Object.entries(obj)) {
+        if (isListing && LISTING_PROSE_KEYS.has(k) && isExemptProseValue(v)) continue;
+        stack.push(v);
+      }
+    }
   }
   return false;
 }
@@ -157,12 +211,9 @@ export function looksLikeCaptchaOrBlock(status: number, bodySnippet: string): bo
     const trimmed = bodySnippet.replace(/^\uFEFF/, "").trim();
     try {
       const parsed: unknown = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) return false;
-      if (parsed && typeof parsed === "object") {
-        return isJsonErrorOrChallengeEnvelope(parsed as Record<string, unknown>);
-      }
+      return jsonContainsChallengeOutsideListings(parsed);
     } catch {
-      // Malformed JSON still undergoes challenge-marker scanning below.
+      return CHALLENGE_MARKERS.test(bodySnippet.slice(0, 4096));
     }
   }
   return CHALLENGE_MARKERS.test(bodySnippet.slice(0, 4096));
