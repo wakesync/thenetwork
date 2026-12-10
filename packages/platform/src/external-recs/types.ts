@@ -127,9 +127,12 @@ export function fromDbAudienceCeiling(a: DbAudienceCeiling): AudienceCeiling {
 const CHALLENGE_MARKERS =
   /\b(?:captcha|hcaptcha|recaptcha|cf-challenge|cloudflare\s+turnstile|please\s+enable\s+js|bot\s+detection|verify\s+you\s+are\s+human|unusual\s+traffic|access\s+denied)\b/i;
 
+/** A JSON document is the provider's data. Its listing text is written by third parties and is not a challenge page. */
+const JSON_DOCUMENT_START = /^[\s\uFEFF]*[{[]/;
+
 export function looksLikeCaptchaOrBlock(status: number, bodySnippet: string): boolean {
   if (status === 403 || status === 429 || status === 451) return true;
-  if (status === 503 && CHALLENGE_MARKERS.test(bodySnippet.slice(0, 4096))) return true;
+  if (status >= 200 && status < 300 && JSON_DOCUMENT_START.test(bodySnippet)) return false;
   return CHALLENGE_MARKERS.test(bodySnippet.slice(0, 4096));
 }
 
