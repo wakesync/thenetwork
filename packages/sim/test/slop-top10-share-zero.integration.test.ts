@@ -87,3 +87,18 @@ test("top-10% share gate passes for a low-share arm that proposes", async () => 
     expect(gate.pass).toBe(true);
   }
 }, WORLD_TIMEOUT_MS);
+
+test("top-10% share requires proposals in the population whose share is measured", async () => {
+  const seed = SEEDS[0]!;
+  const res = await runSlopWorldAsync({ seed, perCity: PER_CITY, weeks: 1, matcher: world => {
+    const [a, b] = world.personas.filter(p => p.hidden.adversary === "romance_scammer");
+    if (!a || !b) throw new Error("expected two scammers in the seeded population");
+    return { name: "outside measured cohort", propose: () => [{ first: a.id, partner: b.id,
+      city: a.hidden.homeCity, activity: "drinks", options: [0, 1] }] };
+  } });
+  const m = slopMetrics(res);
+  expect(m.proposals).toBe(1);
+  expect(m.congestion.zeroProposalShare).toBe(1);
+  const arm = { arm: res.matcher, seeds: [seed], metrics: [m], extra: [extraOf(res, m)] };
+  for (const gs of [gates(arm, arm), gates3(arm, arm)]) expect(top10Gate(gs).pass).toBe(false);
+});

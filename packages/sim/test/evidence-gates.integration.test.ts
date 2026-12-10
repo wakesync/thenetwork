@@ -69,6 +69,12 @@ test("Peon reports automated impact only when comparable assessed groups have se
 
 test("Peon gig world reports the impact ratio only when comparable groups have selection evidence", async () => {
   const observed = await runPeonGigWorld(13);
+  const impact = (selectedA: number, totalA: number, selectedB: number, totalB: number) =>
+    pooledGigImpactRatio([{ ...observed, groupCounts: {
+      sex_f: { total: totalA, proposed: selectedA }, sex_m: { total: totalB, proposed: selectedB },
+    } }]).worst;
+  expect(impact(7, 11, 39, 49)).toBeLessThan(0.8);
+  expect(impact(6, 10, 9, 12)).toBe(0.8);
   const unproposed = {
     ...observed,
     groupCounts: Object.fromEntries(Object.entries(observed.groupCounts).map(([k, c]) => [k, { total: c.total, proposed: 0 }])),

@@ -513,14 +513,12 @@ export async function runPeonGigWorld(seed: number): Promise<GigWorldMetrics> {
 
 export function computeImpactRatios(counts: Record<string, { total: number; proposed: number }>): Record<string, number> {
   const ratioOf = (keys: readonly string[]) => {
-    const rates = keys
-      .map(k => counts[k])
+    const groups = keys.map(k => counts[k])
       .filter((c): c is { total: number; proposed: number } => !!c && c.total >= 10)
-      .map(c => c.proposed / c.total);
-    if (rates.length < 2) return NaN;
-    const max = Math.max(...rates);
-    const min = Math.min(...rates);
-    return max > 0 ? Number((min / max).toFixed(3)) : NaN;
+      .sort((a, b) => a.proposed * b.total - b.proposed * a.total);
+    if (groups.length < 2) return NaN;
+    const min = groups[0]!, max = groups[groups.length - 1]!;
+    return max.proposed > 0 ? (min.proposed * max.total) / (max.proposed * min.total) : NaN;
   };
   return {
     sex: ratioOf(["sex_f", "sex_m"]),
