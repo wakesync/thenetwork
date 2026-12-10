@@ -57,4 +57,30 @@ describe("external-recs: listing text cannot stop a provider", () => {
     expect((await refused.query(query)).blockedReason).toBe("captcha_or_block_detected");
     expect(refused.getHealthSnapshots().municipal_opendata!.breaker.state).toBe("open");
   });
+
+  test("a 200 JSON error/challenge envelope and a malformed JSON-like block still open the breaker", async () => {
+    const jsonError = municipal(async () =>
+      new Response(JSON.stringify({ error: "access denied" }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    expect((await jsonError.query(query)).blockedReason).toBe("captcha_or_block_detected");
+    expect(jsonError.getHealthSnapshots().municipal_opendata!.breaker.state).toBe("open");
+
+    const jsonMessageBlock = municipal(async () =>
+      new Response(JSON.stringify({ status: "blocked", message: "Bot detection triggered" }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    expect((await jsonMessageBlock.query(query)).blockedReason).toBe("captcha_or_block_detected");
+    expect(jsonMessageBlock.getHealthSnapshots().municipal_opendata!.breaker.state).toBe("open");
+
+    const jsonEmptyResultsBlock = municipal(async () =>
+      new Response(JSON.stringify({ status: "blocked", message: "Access denied", results: [] }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    expect((await jsonEmptyResultsBlock.query(query)).blockedReason).toBe("captcha_or_block_detected");
+    expect(jsonEmptyResultsBlock.getHealthSnapshots().municipal_opendata!.breaker.state).toBe("open");
+
+    const malformed = municipal(async () =>
+      new Response("{ not valid json: access denied by waf", { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    expect((await malformed.query(query)).blockedReason).toBe("captcha_or_block_detected");
+    expect(malformed.getHealthSnapshots().municipal_opendata!.breaker.state).toBe("open");
+  });
 });

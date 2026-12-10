@@ -127,12 +127,44 @@ export function fromDbAudienceCeiling(a: DbAudienceCeiling): AudienceCeiling {
 const CHALLENGE_MARKERS =
   /\b(?:captcha|hcaptcha|recaptcha|cf-challenge|cloudflare\s+turnstile|please\s+enable\s+js|bot\s+detection|verify\s+you\s+are\s+human|unusual\s+traffic|access\s+denied)\b/i;
 
-/** A JSON document is the provider's data. Its listing text is written by third parties and is not a challenge page. */
 const JSON_DOCUMENT_START = /^[\s\uFEFF]*[{[]/;
+const JSON_ERROR_KEYS = ["error", "errors"] as const;
+const JSON_MESSAGE_KEYS = ["message", "detail", "reason", "status"] as const;
+
+function hasChallengeMarkerInJsonValue(value: unknown, depth = 0): boolean {
+  if (depth > 4 || value == null) return false;
+  if (typeof value === "string") return CHALLENGE_MARKERS.test(value.slice(0, 4096));
+  if (Array.isArray(value)) return value.some((item) => hasChallengeMarkerInJsonValue(item, depth + 1));
+  if (typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).some((v) => hasChallengeMarkerInJsonValue(v, depth + 1));
+  }
+  return false;
+}
+
+function isJsonErrorOrChallengeEnvelope(parsed: Record<string, unknown>): boolean {
+  for (const key of JSON_ERROR_KEYS) {
+    if (key in parsed && hasChallengeMarkerInJsonValue(parsed[key])) return true;
+  }
+  for (const key of JSON_MESSAGE_KEYS) {
+    if (typeof parsed[key] === "string" && CHALLENGE_MARKERS.test(parsed[key].slice(0, 4096))) return true;
+  }
+  return false;
+}
 
 export function looksLikeCaptchaOrBlock(status: number, bodySnippet: string): boolean {
   if (status === 403 || status === 429 || status === 451) return true;
-  if (status >= 200 && status < 300 && JSON_DOCUMENT_START.test(bodySnippet)) return false;
+  if (status >= 200 && status < 300 && JSON_DOCUMENT_START.test(bodySnippet)) {
+    const trimmed = bodySnippet.replace(/^\uFEFF/, "").trim();
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return false;
+      if (parsed && typeof parsed === "object") {
+        return isJsonErrorOrChallengeEnvelope(parsed as Record<string, unknown>);
+      }
+    } catch {
+      // Malformed JSON still undergoes challenge-marker scanning below.
+    }
+  }
   return CHALLENGE_MARKERS.test(bodySnippet.slice(0, 4096));
 }
 
